@@ -411,7 +411,17 @@ const ClientesPage = () => {
                             'Modelo GPS': d.model || d.attributes?.modelo || 'N/D',
                             'Grupo': reduxGroups[d.groupId]?.name || 'Sin grupo',
                             'Contacto / Chofer': d.contact || d.attributes?.conductor || d.attributes?.driver || 'N/D',
-                            'Notas / Instalación': d.attributes?.instalacion || d.attributes?.notas || d.attributes?.description || 'N/D',
+                            'Notas / Instalación': (() => {
+                                const inst = d.attributes?.instalacion;
+                                if (inst && typeof inst === 'object') {
+                                    const parts = [inst.notas, inst.corteMotor ? `Corte: ${inst.corteMotor}` : '', inst.datosInstalacion, inst.instalador].filter((v) => typeof v === 'string' && v.trim());
+                                    if (parts.length > 0) return parts.join(' • ');
+                                } else if (typeof inst === 'string' && inst.trim()) {
+                                    return inst.trim();
+                                }
+                                const plain = d.attributes?.notas || d.attributes?.Notas || d.attributes?.description;
+                                return typeof plain === 'string' && plain.trim() ? plain.trim() : 'N/D';
+                            })(),
                             'Estado Conexión': d.status === 'online' ? 'EN LÍNEA' : 'DESCONECTADO',
                             'Última Transmisión': d.lastUpdate ? dayjs(d.lastUpdate).format('DD/MM/YYYY HH:mm') : 'Sin reporte',
                         });
@@ -743,7 +753,17 @@ const ClientesPage = () => {
                                                                     const modelName = d.model || d.attributes?.modelo || '—';
                                                                     const groupName = reduxGroups[d.groupId]?.name || 'Sin grupo';
                                                                     const contact = d.contact || d.attributes?.conductor || d.attributes?.driver || '—';
-                                                                    const notes = d.attributes?.instalacion || d.attributes?.notas || d.attributes?.description || '—';
+                                                                    const notes = (() => {
+                                                                        const inst = d.attributes?.instalacion;
+                                                                        if (inst && typeof inst === 'object') {
+                                                                            const parts = [inst.notas, inst.corteMotor ? `Corte: ${inst.corteMotor}` : '', inst.datosInstalacion, inst.instalador].filter((v) => typeof v === 'string' && v.trim());
+                                                                            if (parts.length > 0) return parts.join(' • ');
+                                                                        } else if (typeof inst === 'string' && inst.trim()) {
+                                                                            return inst.trim();
+                                                                        }
+                                                                        const plain = d.attributes?.notas || d.attributes?.Notas || d.attributes?.description;
+                                                                        return typeof plain === 'string' && plain.trim() ? plain.trim() : '—';
+                                                                    })();
 
                                                                     return (
                                                                         <TableRow key={d.id} hover>
