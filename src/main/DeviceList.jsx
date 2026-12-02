@@ -21,10 +21,18 @@ const DeviceList = ({ devices }) => {
 	const classes = useStyles();
 	const dispatch = useDispatch();
 	const listInnerEl = useRef(null);
+	const listRef = useRef(null);
 
 	if (listInnerEl.current) {
 		listInnerEl.current.className = classes.listInner;
 	}
+
+	// Volver al inicio de la lista virtualizada cuando cambia el resultado del filtro
+	useEffect(() => {
+		if (listRef.current) {
+			listRef.current.scrollTo(0);
+		}
+	}, [devices.length]);
 
 	const [, setTime] = useState(Date.now());
 
@@ -48,6 +56,7 @@ const DeviceList = ({ devices }) => {
 		<AutoSizer className={classes.list}>
 			{({ height, width }) => (
 				<FixedSizeList
+					ref={listRef}
 					width={width}
 					height={height}
 					itemCount={devices.length}

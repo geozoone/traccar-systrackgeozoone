@@ -9,6 +9,7 @@ import MapIcon from '@mui/icons-material/Map';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import AddIcon from '@mui/icons-material/Add';
 import TuneIcon from '@mui/icons-material/Tune';
+import ClearIcon from '@mui/icons-material/Clear';
 import { useTranslation } from '../common/components/LocalizationProvider';
 import { useDeviceReadonly, useCliente, useAdministrator, useRevenda } from '../common/util/permissions';
 import DeviceRow from './DeviceRow';
@@ -149,6 +150,15 @@ const MainToolbar = ({
                 onBlur={() => setDevicesAnchorEl(null)}
                 endAdornment={(
                     <InputAdornment position="end">
+                        {keyword && (
+                            <IconButton
+                                size="small"
+                                onClick={() => setKeyword('')}
+                                title="Limpiar búsqueda"
+                            >
+                                <ClearIcon fontSize="small" />
+                            </IconButton>
+                        )}
                         <IconButton size="small" edge="end" onClick={() => setFilterAnchorEl(inputRef.current)}>
                             <Badge color="info" variant="dot" invisible={!filter.statuses.length && !filter.groups.length}>
                                 <TuneIcon fontSize="small" />

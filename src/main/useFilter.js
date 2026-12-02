@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useDeferredValue } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useSelector } from 'react-redux';
 import { getDeviceClient, getDeviceClientPhone, useDeviceOwnersMap } from '../common/util/deviceIdentity';
 
@@ -6,9 +6,6 @@ export default (keyword, filter, filterSort, filterMap, positions, setFilteredDe
   const groups = useSelector((state) => state.groups.items);
   const devices = useSelector((state) => state.devices.items);
   const ownersMap = useDeviceOwnersMap();
-
-  // Evita trabar el input de búsqueda al escribir rápido en flotas grandes
-  const deferredKeyword = useDeferredValue(keyword);
 
   // 1. Pre-calcular jerarquía de grupos e índice de búsqueda en minúsculas SOLO cuando cambian devices/groups/ownersMap
   const indexedDevices = useMemo(() => {
@@ -55,9 +52,9 @@ export default (keyword, filter, filterSort, filterMap, positions, setFilteredDe
     });
   }, [devices, groups, ownersMap]);
 
-  // 2. Filtrar y ordenar la lista de dispositivos (DESACOPLADO de los pings WebSocket `positions`)
+  // 2. Filtrar y ordenar la lista de dispositivos de forma inmediata (DESACOPLADO de los pings WebSocket `positions`)
   const filteredDevicesList = useMemo(() => {
-    const lowerCaseKeyword = (deferredKeyword || '').trim().toLowerCase();
+    const lowerCaseKeyword = (keyword || '').trim().toLowerCase();
     const hasStatuses = Boolean(filter.statuses && filter.statuses.length > 0);
     const hasGroups = Boolean(filter.groups && filter.groups.length > 0);
     const statusSet = hasStatuses ? new Set(filter.statuses) : null;
@@ -79,7 +76,7 @@ export default (keyword, filter, filterSort, filterMap, positions, setFilteredDe
     }
 
     return matched.map((entry) => entry.device);
-  }, [indexedDevices, deferredKeyword, filter.statuses, filter.groups, filterSort]);
+  }, [indexedDevices, keyword, filter.statuses, filter.groups, filterSort]);
 
   // 3. Publicar lista filtrada solo cuando cambia el resultado del filtro
   useEffect(() => {
