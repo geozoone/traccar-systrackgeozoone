@@ -44,26 +44,15 @@ export default defineConfig(({ mode }) => {
 		},
 		build: {
 			outDir: 'build',
-			chunkSizeWarningLimit: 1500,
+			chunkSizeWarningLimit: 2500,
 			rollupOptions: {
 				output: {
 					manualChunks(id) {
 						if (!id.includes('node_modules')) return undefined;
+						// Solo separar librerías 100% independientes de React (evita ciclos de inicialización TDZ)
 						if (id.includes('maplibre-gl') || id.includes('@mapbox')) return 'vendor-map';
 						if (id.includes('/xlsx/') || id.includes('\\xlsx\\')) return 'vendor-xlsx';
-						if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
-						if (id.includes('@mui') || id.includes('@emotion')) return 'vendor-mui';
-						if (
-							id.includes('/react/') || id.includes('\\react\\')
-							|| id.includes('react-dom')
-							|| id.includes('react-router')
-							|| id.includes('react-redux')
-							|| id.includes('@reduxjs')
-							|| id.includes('/redux/') || id.includes('\\redux\\')
-						) {
-							return 'vendor-react';
-						}
-						return 'vendor-misc';
+						return undefined;
 					},
 				},
 			},
