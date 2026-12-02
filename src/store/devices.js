@@ -6,6 +6,7 @@ const { reducer, actions } = createSlice({
     items: {},
     selectedId: null,
     selectedIds: [],
+    selectTime: 0,
   },
   reducers: {
     refresh(state, action) {
@@ -17,14 +18,17 @@ const { reducer, actions } = createSlice({
     },
     select(state, action) {
       state.selectedId = action.payload;
+      state.selectTime = Date.now();
     },
     selectId(state, action) {
       state.selectedId = action.payload;
       state.selectedIds = state.selectedId ? [state.selectedId] : [];
+      state.selectTime = Date.now();
     },
     selectIds(state, action) {
       state.selectedIds = action.payload;
       [state.selectedId] = state.selectedIds;
+      state.selectTime = Date.now();
     },
     remove(state, action) {
       delete state.items[action.payload];

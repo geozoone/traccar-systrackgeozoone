@@ -11,23 +11,28 @@ const MapSelectedDevice = () => {
   const dispatch = useDispatch();
   const selectedDeviceId = useSelector((state) => state.devices.selectedId);
   const previousDeviceId = usePrevious(selectedDeviceId);
+  const selectTime = useSelector((state) => state.devices.selectTime);
+  const previousSelectTime = usePrevious(selectTime);
 
-  const selectZoom = useAttributePreference('web.selectZoom', 10);
+  const selectZoom = useAttributePreference('web.selectZoom', 16);
   const mapFollow = useAttributePreference('mapFollow', false);
   const liveRoutesLimit = useAttributePreference('web.liveRouteLength', 10);
 
   const position = useSelector((state) => state.session.positions[selectedDeviceId]);
 
-  // Centrar mapa al seleccionar el dispositivo
+  // Centrar y acercar mapa a nivel de calle al seleccionar el dispositivo
   useEffect(() => {
-    if ((selectedDeviceId !== previousDeviceId || mapFollow) && position) {
+    const selectionChanged = selectedDeviceId !== previousDeviceId || selectTime !== previousSelectTime;
+    if (selectedDeviceId && position && (selectionChanged || mapFollow)) {
+      const targetZoom = Number(selectZoom) || 16;
       map.easeTo({
         center: [position.longitude, position.latitude],
-        zoom: Math.max(map.getZoom(), selectZoom),
+        zoom: Math.max(map.getZoom(), targetZoom),
+        duration: 700,
         offset: [0, -dimensions.popupMapOffset / 2],
       });
     }
-  });
+  }, [selectedDeviceId, previousDeviceId, selectTime, previousSelectTime, mapFollow, position, selectZoom]);
 
   // Carga inmediata de los últimos 10 puntos (estilo OpenGTS) al hacer clic en el vehículo
   useEffect(() => {

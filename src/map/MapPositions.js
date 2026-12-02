@@ -233,14 +233,14 @@ const MapPositions = ({ positions, onClick, showStatus, selectedPosition, titleF
         source,
         filter: ['!has', 'point_count'],
         paint: {
-          'circle-radius': isSelectedLayer ? 22 : [
+          'circle-radius': isSelectedLayer ? 26 : [
             'case',
             ['==', ['get', 'isMoving'], true],
             19,
             16,
           ],
           'circle-color': isSelectedLayer
-            ? 'rgba(220, 38, 38, 0.28)'
+            ? 'rgba(220, 38, 38, 0.30)'
             : [
               'case',
               ['==', ['get', 'isMoving'], true],
@@ -249,7 +249,7 @@ const MapPositions = ({ positions, onClick, showStatus, selectedPosition, titleF
               'rgba(37, 99, 235, 0.22)',
               'rgba(15, 23, 42, 0.16)',
             ],
-          'circle-stroke-width': isSelectedLayer ? 3 : 2,
+          'circle-stroke-width': isSelectedLayer ? 3.5 : 2,
           'circle-stroke-color': isSelectedLayer
             ? '#dc2626'
             : [
@@ -271,14 +271,14 @@ const MapPositions = ({ positions, onClick, showStatus, selectedPosition, titleF
         filter: ['!has', 'point_count'],
         layout: {
           'icon-image': '{category}-{color}',
-          'icon-size': iconScale,
+          'icon-size': isSelectedLayer ? iconScale * 1.25 : iconScale,
           'icon-allow-overlap': true,
           'text-field': `{${titleField || 'name'}}`,
           'text-allow-overlap': true,
           'text-anchor': 'bottom',
-          'text-offset': [0, -2.1 * iconScale],
+          'text-offset': isSelectedLayer ? [0, -2.5 * iconScale] : [0, -2.1 * iconScale],
           'text-font': findFonts(map),
-          'text-size': 11.5,
+          'text-size': isSelectedLayer ? 13 : 11.5,
           'text-line-height': 1.25,
         },
         paint: {
