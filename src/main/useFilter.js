@@ -1,6 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo, useDeferredValue } from 'react';
 import { useSelector } from 'react-redux';
-import dayjs from 'dayjs';
 import { getDeviceClient, getDeviceClientPhone, useDeviceOwnersMap } from '../common/util/deviceIdentity';
 
 export default (keyword, filter, filterSort, filterMap, positions, setFilteredDevices, setFilteredPositions) => {
@@ -8,43 +7,96 @@ export default (keyword, filter, filterSort, filterMap, positions, setFilteredDe
   const devices = useSelector((state) => state.devices.items);
   const ownersMap = useDeviceOwnersMap();
 
-  useEffect(() => {
-    const deviceGroups = (device) => {
-      const groupIds = [];
-      let { groupId } = device;
-      while (groupId) {
-        groupIds.push(groupId);
-        groupId = groups[groupId]?.groupId || 0;
+  // Evita trabar el input de búsqueda al escribir rápido en flotas grandes
+  const deferredKeyword = useDeferredValue(keyword);
+
+  // 1. Pre-calcular jerarquía de grupos e índice de búsqueda en minúsculas SOLO cuando cambian devices/groups/ownersMap
+  const indexedDevices = useMemo(() => {
+    const groupAncestorsCache = {};
+    const getAncestors = (startGroupId) => {
+      if (!startGroupId) return [];
+      if (groupAncestorsCache[startGroupId]) return groupAncestorsCache[startGroupId];
+      const chain = [];
+      let gid = startGroupId;
+      let guard = 0;
+      while (gid && guard < 16) {
+        chain.push(gid);
+        gid = groups[gid]?.groupId || 0;
+        guard += 1;
       }
-      return groupIds;
+      groupAncestorsCache[startGroupId] = chain;
+      return chain;
     };
 
-    const filtered = Object.values(devices)
-      .filter((device) => !filter.statuses.length || filter.statuses.includes(device.status))
-      .filter((device) => !filter.groups.length || deviceGroups(device).some((id) => filter.groups.includes(id)))
-      .filter((device) => {
-        const lowerCaseKeyword = keyword.toLowerCase();
-        const clientName = getDeviceClient(device, groups, ownersMap);
-        const clientPhone = getDeviceClientPhone(device, ownersMap);
-        return [device.name, device.uniqueId, device.phone, device.model, device.contact, clientName, clientPhone].some((s) => s && s.toLowerCase().includes(lowerCaseKeyword));
-      });
-    switch (filterSort) {
-      case 'name':
-        filtered.sort((device1, device2) => device1.name.localeCompare(device2.name));
-        break;
-      case 'lastUpdate':
-        filtered.sort((device1, device2) => {
-          const time1 = device1.lastUpdate ? dayjs(device1.lastUpdate).valueOf() : 0;
-          const time2 = device2.lastUpdate ? dayjs(device2.lastUpdate).valueOf() : 0;
-          return time2 - time1;
-        });
-        break;
-      default:
-        break;
+    return Object.values(devices).map((device) => {
+      const clientName = getDeviceClient(device, groups, ownersMap);
+      const clientPhone = getDeviceClientPhone(device, ownersMap);
+      const searchText = [
+        device.name,
+        device.uniqueId,
+        device.phone,
+        device.model,
+        device.contact,
+        clientName,
+        clientPhone,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+
+      const lastUpdateMs = device.lastUpdate ? Date.parse(device.lastUpdate) || 0 : 0;
+
+      return {
+        device,
+        groupChain: getAncestors(device.groupId),
+        searchText,
+        lastUpdateMs,
+      };
+    });
+  }, [devices, groups, ownersMap]);
+
+  // 2. Filtrar y ordenar la lista de dispositivos (DESACOPLADO de los pings WebSocket `positions`)
+  const filteredDevicesList = useMemo(() => {
+    const lowerCaseKeyword = (deferredKeyword || '').trim().toLowerCase();
+    const hasStatuses = Boolean(filter.statuses && filter.statuses.length > 0);
+    const hasGroups = Boolean(filter.groups && filter.groups.length > 0);
+    const statusSet = hasStatuses ? new Set(filter.statuses) : null;
+    const groupSet = hasGroups ? new Set(filter.groups) : null;
+
+    const matched = [];
+    for (let i = 0; i < indexedDevices.length; i += 1) {
+      const entry = indexedDevices[i];
+      if (statusSet && !statusSet.has(entry.device.status)) continue;
+      if (groupSet && !entry.groupChain.some((id) => groupSet.has(id))) continue;
+      if (lowerCaseKeyword && !entry.searchText.includes(lowerCaseKeyword)) continue;
+      matched.push(entry);
     }
-    setFilteredDevices(filtered);
-    setFilteredPositions(filterMap
-      ? filtered.map((device) => positions[device.id]).filter(Boolean)
-      : Object.values(positions));
-  }, [keyword, filter, filterSort, filterMap, groups, devices, positions, ownersMap, setFilteredDevices, setFilteredPositions]);
+
+    if (filterSort === 'name') {
+      matched.sort((a, b) => (a.device.name || '').localeCompare(b.device.name || ''));
+    } else if (filterSort === 'lastUpdate') {
+      matched.sort((a, b) => b.lastUpdateMs - a.lastUpdateMs);
+    }
+
+    return matched.map((entry) => entry.device);
+  }, [indexedDevices, deferredKeyword, filter.statuses, filter.groups, filterSort]);
+
+  // 3. Publicar lista filtrada solo cuando cambia el resultado del filtro
+  useEffect(() => {
+    setFilteredDevices(filteredDevicesList);
+  }, [filteredDevicesList, setFilteredDevices]);
+
+  // 4. Actualizar posiciones filtradas para el mapa (rápido: lookup directo por ID)
+  useEffect(() => {
+    if (!filterMap) {
+      setFilteredPositions(Object.values(positions));
+      return;
+    }
+    const nextPositions = [];
+    for (let i = 0; i < filteredDevicesList.length; i += 1) {
+      const pos = positions[filteredDevicesList[i].id];
+      if (pos) nextPositions.push(pos);
+    }
+    setFilteredPositions(nextPositions);
+  }, [filteredDevicesList, filterMap, positions, setFilteredPositions]);
 };

@@ -2,7 +2,7 @@ import React, { useState, useRef, useMemo } from 'react';
 import { useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import {
-    Toolbar, IconButton, OutlinedInput, InputAdornment, Popover, FormControl, InputLabel, Select, MenuItem, FormGroup, FormControlLabel, Checkbox, Badge, ListItemButton, ListItemText, Tooltip,
+    Toolbar, IconButton, OutlinedInput, InputAdornment, Popover, FormControl, InputLabel, Select, MenuItem, FormGroup, FormControlLabel, Checkbox, Badge, ListItemButton, ListItemText, Tooltip, Button,
 } from '@mui/material';
 import { makeStyles, useTheme } from '@mui/styles';
 import MapIcon from '@mui/icons-material/Map';
@@ -73,51 +73,44 @@ const MainToolbar = ({
     const [filterAnchorEl, setFilterAnchorEl] = useState(null);
     const [devicesAnchorEl, setDevicesAnchorEl] = useState(null);
 
-    const deviceStatusCount = (status) => Object.values(devices).filter((d) => d.status === status).length;
-
-    const [total, settotal] = useState();
-    const [onlines, setonlines] = useState();
-    const [offline, setoffline] = useState();
-    const [desconhecido, setdesconhecido] = useState();
-
-    useEffectAsync(async () => {
-        const response = await fetch('/api/devices');
-        if (response.ok) {
-
-            const dispositvos = await response.json();
-
-            console.log(dispositvos);
-
-            let conttotal = 0;
-            let contOline = 0;
-            let contOffline = 0;
-            let contDesconecido = 0;
-
-            for (var i = 0; i < dispositvos.length; i++) {
-                conttotal++;
-
-                if (dispositvos[i].status == "online") {
-                    contOline++;
-                }
-
-                if (dispositvos[i].status == "offline" && dispositvos[i].status != "online") {
-                    contOffline++;
-                }
-
-                if (dispositvos[i].status != "online" && dispositvos[i].status != "offline") {
-                    contDesconecido++;
-                }
-            }
-
-            settotal(conttotal);
-            setonlines(contOline);
-            setoffline(contOffline);
-            setdesconhecido(contDesconecido);
-
-        } else {
-            throw Error(await response.text());
+    const statusCounts = useMemo(() => {
+        const list = Object.values(devices);
+        let online = 0;
+        let offline = 0;
+        let unknown = 0;
+        for (let i = 0; i < list.length; i += 1) {
+            const st = list[i].status;
+            if (st === 'online') online += 1;
+            else if (st === 'offline') offline += 1;
+            else unknown += 1;
         }
-    }, []);
+        return { total: list.length, online, offline, unknown };
+    }, [devices]);
+
+    const sortedGroups = useMemo(
+        () => Object.values(groups).sort((a, b) => (a.name || '').localeCompare(b.name || '')),
+        [groups]
+    );
+
+    const hasActiveFilters = Boolean(
+        keyword || filter.statuses.length > 0 || filter.groups.length > 0 || filterSort || filterMap
+    );
+
+    const handleResetFilters = () => {
+        setKeyword('');
+        setFilter({ statuses: [], groups: [] });
+        setFilterSort('');
+        setFilterMap(false);
+    };
+
+    const toggleQuickStatus = (targetStatus) => {
+        if (!targetStatus) {
+            setFilter({ ...filter, statuses: [] });
+            return;
+        }
+        const isOnlyTarget = filter.statuses.length === 1 && filter.statuses[0] === targetStatus;
+        setFilter({ ...filter, statuses: isOnlyTarget ? [] : [targetStatus] });
+    };
 
     return (
         <Toolbar ref={toolbarRef} className={classes.toolbar}>
@@ -212,9 +205,9 @@ const MainToolbar = ({
                             onChange={(e) => setFilter({ ...filter, statuses: e.target.value })}
                             multiple
                         >
-                            <MenuItem value="online">{`${t('deviceStatusOnline')} (${deviceStatusCount('online')})`}</MenuItem>
-                            <MenuItem value="offline">{`${t('deviceStatusOffline')} (${deviceStatusCount('offline')})`}</MenuItem>
-                            <MenuItem value="unknown">{`${t('deviceStatusUnknown')} (${deviceStatusCount('unknown')})`}</MenuItem>
+                            <MenuItem value="online">{`${t('deviceStatusOnline')} (${statusCounts.online})`}</MenuItem>
+                            <MenuItem value="offline">{`${t('deviceStatusOffline')} (${statusCounts.offline})`}</MenuItem>
+                            <MenuItem value="unknown">{`${t('deviceStatusUnknown')} (${statusCounts.unknown})`}</MenuItem>
                         </Select>
                     </FormControl>
                     <FormControl>
@@ -225,7 +218,7 @@ const MainToolbar = ({
                             onChange={(e) => setFilter({ ...filter, groups: e.target.value })}
                             multiple
                         >
-                            {Object.values(groups).sort((a, b) => a.name.localeCompare(b.name)).map((group) => (
+                            {sortedGroups.map((group) => (
                                 <MenuItem key={group.id} value={group.id}>{group.name}</MenuItem>
                             ))}
                         </Select>
@@ -249,31 +242,66 @@ const MainToolbar = ({
                             label={t('sharedFilterMap')}
                         />
                     </FormGroup>
+                    {hasActiveFilters && (
+                        <Button
+                            variant="outlined"
+                            color="secondary"
+                            size="small"
+                            onClick={() => {
+                                handleResetFilters();
+                                setFilterAnchorEl(null);
+                            }}
+                            sx={{ textTransform: 'none', fontWeight: 700 }}
+                        >
+                            Limpiar filtros
+                        </Button>
+                    )}
                 </div>
             </Popover>
 
-            <Tooltip
-                className={`${classes.iforme} border border-success text-success`}
-                open={!deviceReadonly && Object.keys(devices).length === 0}
-                title={t('deviceRegisterFirst')}
-                arrow>
-                {onlines}
+            <Tooltip title="Filtrar solo En línea (1 clic)" arrow>
+                <span
+                    onClick={() => toggleQuickStatus('online')}
+                    className={`${classes.iforme} border border-success text-success`}
+                    style={{
+                        cursor: 'pointer',
+                        textAlign: 'center',
+                        fontWeight: 700,
+                        backgroundColor: filter.statuses.length === 1 && filter.statuses[0] === 'online' ? '#dcfce7' : 'transparent',
+                    }}
+                >
+                    {statusCounts.online}
+                </span>
             </Tooltip>
 
-            <Tooltip
-                className={`${classes.iforme} border border-danger text-danger`}
-                open={!deviceReadonly && Object.keys(devices).length === 0}
-                title={t('deviceRegisterFirst')}
-                arrow>
-                {offline}
+            <Tooltip title="Filtrar solo Fuera de línea (1 clic)" arrow>
+                <span
+                    onClick={() => toggleQuickStatus('offline')}
+                    className={`${classes.iforme} border border-danger text-danger`}
+                    style={{
+                        cursor: 'pointer',
+                        textAlign: 'center',
+                        fontWeight: 700,
+                        backgroundColor: filter.statuses.length === 1 && filter.statuses[0] === 'offline' ? '#fee2e2' : 'transparent',
+                    }}
+                >
+                    {statusCounts.offline}
+                </span>
             </Tooltip>
 
-            <Tooltip
-                className={`${classes.iforme} border border-primary text-primary`}
-                open={!deviceReadonly && Object.keys(devices).length === 0}
-                title={t('deviceRegisterFirst')}
-                arrow>
-                {total}
+            <Tooltip title="Mostrar todos los vehículos (limpiar estado)" arrow>
+                <span
+                    onClick={() => toggleQuickStatus(null)}
+                    className={`${classes.iforme} border border-primary text-primary`}
+                    style={{
+                        cursor: 'pointer',
+                        textAlign: 'center',
+                        fontWeight: 700,
+                        backgroundColor: filter.statuses.length === 0 ? '#e0f2fe' : 'transparent',
+                    }}
+                >
+                    {statusCounts.total}
+                </span>
             </Tooltip>
         </Toolbar>
     );
