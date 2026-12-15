@@ -1,6 +1,8 @@
 import React, { Fragment, useCallback, useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
+import dayjs from 'dayjs';
+import * as XLSX from 'xlsx';
 import {
     IconButton, Table, TableBody, TableCell, TableHead, TableRow, Chip, Box, Typography,
     FormControl, InputLabel, Select, MenuItem,
@@ -91,11 +93,78 @@ const RouteReportPage = () => {
         setSelectedItem(items.find((it) => it.id === positionId));
     }, [items, setSelectedItem]);
 
+    const formatExportValue = useCallback((item, key) => {
+        const raw = item.hasOwnProperty(key) ? item[key] : item.attributes?.[key];
+        if (raw === null || raw === undefined) {
+            if (key === 'address' && item.latitude != null && item.longitude != null) {
+                return `${Number(item.latitude).toFixed(6)}, ${Number(item.longitude).toFixed(6)}`;
+            }
+            return '';
+        }
+        if (key === 'fixTime' || key === 'deviceTime' || key === 'serverTime') {
+            return dayjs(raw).format('YYYY-MM-DD HH:mm:ss');
+        }
+        if (key === 'speed') {
+            return `${(Number(raw) * 1.852).toFixed(1)} km/h`;
+        }
+        if (key === 'totalDistance') {
+            return `${(Number(raw) / 1000).toFixed(2)} km`;
+        }
+        if (key === 'altitude') {
+            return `${Math.round(Number(raw))} m`;
+        }
+        if (typeof raw === 'boolean') {
+            return raw ? 'Sí' : 'No';
+        }
+        if (typeof raw === 'object') {
+            return JSON.stringify(raw);
+        }
+        return raw;
+    }, []);
+
+    const exportItemsToExcel = useCallback((rowsToExport, kfMap) => {
+        const data = rowsToExport.slice(0, 10000).map((item) => {
+            const row = {
+                Vehículo: devices[item.deviceId]?.name || item.deviceId,
+                Hito: kfMap.get(item.id)?.label || '',
+            };
+            columns.forEach((key) => {
+                const header = positionAttributes[key]?.name || key;
+                row[header] = formatExportValue(item, key);
+            });
+            return row;
+        });
+        const ws = XLSX.utils.json_to_sheet(data);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Reporte de Ruta');
+        XLSX.writeFile(wb, `reporte_ruta_${dayjs().format('YYYY-MM-DD_HH-mm')}.xlsx`);
+    }, [columns, devices, formatExportValue, positionAttributes]);
+
     const handleSubmit = useCatch(async ({ deviceIds, from, to, type }) => {
         const query = new URLSearchParams({ from, to });
         deviceIds.forEach((deviceId) => query.append('deviceId', deviceId));
         if (type === 'export') {
-            window.location.assign(`/api/reports/route/xlsx?${query.toString()}`);
+            if (items.length > 0) {
+                exportItemsToExcel(items, keyframeMap);
+                return;
+            }
+            setLoading(true);
+            try {
+                const response = await fetch(`/api/reports/route?${query.toString()}`, {
+                    headers: { Accept: 'application/json' },
+                });
+                if (!response.ok) throw Error(await response.text());
+                const rawItems = await response.json();
+                const { keyframes, keyframeMap: kfMap } = identifyRouteKeyframes(rawItems, getKeyframeOptions(streetMode));
+                const resolvedMap = new Map();
+                await resolveKeyframeAddresses(keyframes, (posId, resolvedAddr) => {
+                    resolvedMap.set(posId, resolvedAddr);
+                });
+                const enriched = rawItems.map((it) => (resolvedMap.has(it.id) ? { ...it, address: resolvedMap.get(it.id) } : it));
+                exportItemsToExcel(enriched, kfMap);
+            } finally {
+                setLoading(false);
+            }
         } else if (type === 'mail') {
             const response = await fetch(`/api/reports/route/mail?${query.toString()}`);
             if (!response.ok) {
