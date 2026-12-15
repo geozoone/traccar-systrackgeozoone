@@ -11,20 +11,32 @@ export const haversineDistance = (lat1, lon1, lat2, lon2) => {
   return R * c;
 };
 
+// Diferencia angular mínima (0° a 180°) entre dos rumbos
+const angularDiff = (c1, c2) => {
+  if (c1 == null || c2 == null) return 0;
+  return Math.abs(((c1 - c2 + 540) % 360) - 180);
+};
+
 /**
  * Algoritmo de Hitos Clave (Keyframe Geocoding)
- * Identifica inteligentemente entre 25 y 50 puntos críticos en rutas de miles de puntos:
+ * Identifica inteligentemente los puntos críticos en rutas:
  * 1. Partida (Punto inicial) y Llegada (Punto final).
  * 2. Paradas intermedias en calle / detenciones (speed <= 1 o ignición off).
- * 3. Hitos de progresión en carretera continua (cada ~25 km).
- * 4. Cambios bruscos de rumbo o desvíos (> 65° tras trayecto sostenido).
+ * 3. Giros o desvíos reales (>= 45° con velocidad >= 8 km/h y distancia >= 120 m).
+ * 4. Hitos de progresión continua según el intervalo elegido (por defecto 2 km).
  */
 export const identifyRouteKeyframes = (positions = [], options = {}) => {
   if (!positions || positions.length === 0) {
     return { keyframes: [], keyframeMap: new Map() };
   }
 
-  const milestoneStepMeters = options.milestoneStepMeters || 25000; // cada 25 km
+  const milestoneStepMeters = options.milestoneStepMeters ?? 2000;
+  const detectTurns = options.detectTurns !== false;
+  const turnAngleDeg = options.turnAngleDeg ?? 45;
+  const minTurnSpeedKmh = options.minTurnSpeedKmh ?? 8;
+  const minTurnDistMeters = options.minTurnDistMeters ?? 120;
+  const resolveAllLimit = options.resolveAllLimit || 0;
+
   const keyframes = [];
   const keyframeMap = new Map(); // position.id -> keyframe info
 
@@ -47,7 +59,7 @@ export const identifyRouteKeyframes = (positions = [], options = {}) => {
   let accumulatedDistMeters = 0;
   let distSinceLastKeyframe = 0;
   let inStop = false;
-  let stopStartIndex = null;
+  let lastStableCourse = startPos.course;
 
   for (let i = 1; i < n - 1; i++) {
     const prev = positions[i - 1];
@@ -63,9 +75,7 @@ export const identifyRouteKeyframes = (positions = [], options = {}) => {
     // 2. Hito 2: Parada / Detención en calle
     if (isStopped) {
       if (!inStop) {
-        // Inicio de una detención
         inStop = true;
-        stopStartIndex = i;
         const stopKeyframe = {
           id: curr.id,
           type: 'STOP',
@@ -79,25 +89,73 @@ export const identifyRouteKeyframes = (positions = [], options = {}) => {
         keyframeMap.set(curr.id, stopKeyframe);
         distSinceLastKeyframe = 0;
       }
-    } else {
-      inStop = false;
-      stopStartIndex = null;
+      continue;
+    }
 
-      // 3. Hito 3: Hito de Carretera cada ~25 km de marcha continua
-      if (distSinceLastKeyframe >= milestoneStepMeters) {
-        const kmTotal = Math.round(accumulatedDistMeters / 1000);
-        const milestoneKeyframe = {
-          id: curr.id,
-          type: 'MILESTONE',
-          label: `Hito ${kmTotal} km`,
-          color: '#2563eb',
-          position: curr,
+    inStop = false;
+
+    // 3. Hito 3: Giro / Cambio de calle (con filtros anti-rebote)
+    if (
+      detectTurns
+      && speedKmh >= minTurnSpeedKmh
+      && distSinceLastKeyframe >= minTurnDistMeters
+      && curr.course != null
+      && lastStableCourse != null
+      && angularDiff(curr.course, lastStableCourse) >= turnAngleDeg
+    ) {
+      const turnKeyframe = {
+        id: curr.id,
+        type: 'TURN',
+        label: 'Giro',
+        color: '#0284c7',
+        position: curr,
+        index: i,
+        distanceKm: Math.round(accumulatedDistMeters / 1000),
+      };
+      keyframes.push(turnKeyframe);
+      keyframeMap.set(curr.id, turnKeyframe);
+      distSinceLastKeyframe = 0;
+      lastStableCourse = curr.course;
+      continue;
+    }
+
+    if (speedKmh >= minTurnSpeedKmh && curr.course != null && lastStableCourse == null) {
+      lastStableCourse = curr.course;
+    }
+
+    // 4. Hito 4: Hito de avance continuo cada milestoneStepMeters
+    if (milestoneStepMeters > 0 && distSinceLastKeyframe >= milestoneStepMeters) {
+      const kmVal = (accumulatedDistMeters / 1000).toFixed(milestoneStepMeters < 2000 ? 1 : 0);
+      const milestoneKeyframe = {
+        id: curr.id,
+        type: 'MILESTONE',
+        label: `Hito ${kmVal} km`,
+        color: '#2563eb',
+        position: curr,
+        index: i,
+        distanceKm: Number(kmVal),
+      };
+      keyframes.push(milestoneKeyframe);
+      keyframeMap.set(curr.id, milestoneKeyframe);
+      distSinceLastKeyframe = 0;
+      if (curr.course != null) lastStableCourse = curr.course;
+    }
+  }
+
+  // Modo "Todas visibles": agrega hasta resolveAllLimit puntos que aún no sean hito
+  if (resolveAllLimit > 0) {
+    const limit = Math.min(n, resolveAllLimit);
+    for (let i = 1; i < limit - 1; i++) {
+      const p = positions[i];
+      if (!keyframeMap.has(p.id)) {
+        keyframes.push({
+          id: p.id,
+          type: 'POINT',
+          label: null,
+          color: '#64748b',
+          position: p,
           index: i,
-          distanceKm: kmTotal,
-        };
-        keyframes.push(milestoneKeyframe);
-        keyframeMap.set(curr.id, milestoneKeyframe);
-        distSinceLastKeyframe = 0;
+        });
       }
     }
   }

@@ -3,6 +3,7 @@ import { useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import {
     IconButton, Table, TableBody, TableCell, TableHead, TableRow, Chip, Box, Typography,
+    FormControl, InputLabel, Select, MenuItem,
 } from '@mui/material';
 import GpsFixedIcon from '@mui/icons-material/GpsFixed';
 import LocationSearchingIcon from '@mui/icons-material/LocationSearching';
@@ -40,6 +41,36 @@ const RouteReportPage = () => {
     const [loading, setLoading] = useState(false);
     const [selectedItem, setSelectedItem] = useState(null);
     const [keyframeMap, setKeyframeMap] = useState(new Map());
+    const [streetMode, setStreetMode] = useState('city_2km');
+
+    const getKeyframeOptions = useCallback((mode) => {
+        switch (mode) {
+            case 'city_1km':
+                return { milestoneStepMeters: 1000, detectTurns: true };
+            case 'highway_25km':
+                return { milestoneStepMeters: 25000, detectTurns: false };
+            case 'visible_all':
+                return { milestoneStepMeters: 1000, detectTurns: true, resolveAllLimit: 60 };
+            case 'city_2km':
+            default:
+                return { milestoneStepMeters: 2000, detectTurns: true };
+        }
+    }, []);
+
+    const applyKeyframes = useCallback((targetItems, mode) => {
+        if (!targetItems || !targetItems.length) {
+            setKeyframeMap(new Map());
+            return;
+        }
+        const { keyframes, keyframeMap: kfMap } = identifyRouteKeyframes(targetItems, getKeyframeOptions(mode));
+        setKeyframeMap(kfMap);
+        const pendingKeyframes = keyframes.filter((kf) => !kf.position?.address);
+        resolveKeyframeAddresses(pendingKeyframes, (posId, resolvedAddr) => {
+            setItems((prevItems) =>
+                prevItems.map((it) => (it.id === posId ? { ...it, address: resolvedAddr } : it))
+            );
+        });
+    }, [getKeyframeOptions]);
 
     // Modo de visualización: 'split' (dividido 50/50), 'map' (mapa completo 100%), 'table' (solo tabla)
     const [viewMode, setViewMode] = useState('split');
@@ -78,18 +109,26 @@ const RouteReportPage = () => {
                 });
                 if (response.ok) {
                     const rawItems = await response.json();
-                    setItems(rawItems);
 
-                    // 1. Identificar inteligentemente entre 25 y 50 Hitos Clave (Keyframes)
-                    const { keyframes, keyframeMap: kfMap } = identifyRouteKeyframes(rawItems);
-                    setKeyframeMap(kfMap);
-
-                    // 2. Auto-resolver en segundo plano solo los Hitos Clave (Partida, Llegada, Paradas en calle y avances de 25 km)
-                    resolveKeyframeAddresses(keyframes, (posId, resolvedAddr) => {
-                        setItems((prevItems) =>
-                            prevItems.map((it) => (it.id === posId ? { ...it, address: resolvedAddr } : it))
-                        );
+                    // Construir columnas disponibles dinámicamente para ColumnSelect
+                    const keySet = new Set();
+                    const ignoreKeys = new Set(['id', 'deviceId', 'protocol', 'outdated', 'network', 'geofenceIds', 'attributes']);
+                    rawItems.slice(0, 100).forEach((item) => {
+                        Object.keys(item).forEach((k) => {
+                            if (!ignoreKeys.has(k)) keySet.add(k);
+                        });
+                        if (item.attributes) {
+                            Object.keys(item.attributes).forEach((k) => keySet.add(k));
+                        }
                     });
+                    const mappedAvailable = Array.from(keySet).map((key) => [
+                        key,
+                        positionAttributes[key]?.name || key,
+                    ]);
+                    setAvailable(mappedAvailable);
+
+                    setItems(rawItems);
+                    applyKeyframes(rawItems, streetMode);
                 } else {
                     throw Error(await response.text());
                 }
@@ -294,6 +333,27 @@ const RouteReportPage = () => {
                                 rawValues
                                 disabled={!items.length}
                             />
+                            <div className={classes.filterItem}>
+                                <FormControl fullWidth>
+                                    <InputLabel>Calles en Ruta</InputLabel>
+                                    <Select
+                                        label="Calles en Ruta"
+                                        value={streetMode}
+                                        onChange={(e) => {
+                                            const nextMode = e.target.value;
+                                            setStreetMode(nextMode);
+                                            if (items.length > 0) {
+                                                applyKeyframes(items, nextMode);
+                                            }
+                                        }}
+                                    >
+                                        <MenuItem value="city_2km">Ciudad (Giros + 2 km)</MenuItem>
+                                        <MenuItem value="city_1km">Detallado (Giros + 1 km)</MenuItem>
+                                        <MenuItem value="highway_25km">Carretera (Cada 25 km)</MenuItem>
+                                        <MenuItem value="visible_all">Todas visibles (Auto 60)</MenuItem>
+                                    </Select>
+                                </FormControl>
+                            </div>
                         </ReportFilter>
                     </div>
                     <Table>
@@ -325,11 +385,13 @@ const RouteReportPage = () => {
                                             const badgeBg =
                                                 kf.type === 'START' ? '#ecfdf5' :
                                                 kf.type === 'END' ? '#f3e8ff' :
-                                                kf.type === 'STOP' ? '#fef2f2' : '#eff6ff';
+                                                kf.type === 'STOP' ? '#fef2f2' :
+                                                kf.type === 'TURN' ? '#e0f2fe' : '#eff6ff';
                                             const badgeColor =
                                                 kf.type === 'START' ? '#047857' :
                                                 kf.type === 'END' ? '#6b21a8' :
-                                                kf.type === 'STOP' ? '#b91c1c' : '#1d4ed8';
+                                                kf.type === 'STOP' ? '#b91c1c' :
+                                                kf.type === 'TURN' ? '#0369a1' : '#1d4ed8';
 
                                             return (
                                                 <TableCell key={key}>
