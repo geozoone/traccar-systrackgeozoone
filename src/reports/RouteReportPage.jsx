@@ -123,21 +123,45 @@ const RouteReportPage = () => {
     }, []);
 
     const exportItemsToExcel = useCallback((rowsToExport, kfMap) => {
-        const data = rowsToExport.slice(0, 10000).map((item) => {
-            const row = {
-                Vehículo: devices[item.deviceId]?.name || item.deviceId,
-                Hito: kfMap.get(item.id)?.label || '',
-            };
-            columns.forEach((key) => {
-                const header = positionAttributes[key]?.name || key;
-                row[header] = formatExportValue(item, key);
+        try {
+            if (!rowsToExport || !rowsToExport.length) {
+                throw new Error('No hay registros de ruta para exportar.');
+            }
+            const activeCols = columns && columns.length ? columns : ['fixTime', 'latitude', 'longitude', 'speed', 'address'];
+            const data = rowsToExport.slice(0, 10000).map((item) => {
+                const row = {
+                    Vehículo: devices[item.deviceId]?.name || item.deviceId,
+                    Hito: kfMap.get(item.id)?.label || '',
+                };
+                activeCols.forEach((key) => {
+                    const header = positionAttributes[key]?.name || key;
+                    let val = formatExportValue(item, key);
+                    if (typeof val === 'string' && val.length > 32000) {
+                        val = `${val.slice(0, 32000)}...`;
+                    }
+                    row[header] = val;
+                });
+                return row;
             });
-            return row;
-        });
-        const ws = XLSX.utils.json_to_sheet(data);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, 'Reporte de Ruta');
-        XLSX.writeFile(wb, `reporte_ruta_${dayjs().format('YYYY-MM-DD_HH-mm')}.xlsx`);
+            const ws = XLSX.utils.json_to_sheet(data);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Reporte de Ruta');
+            const outBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+            const blob = new Blob([outBuffer], {
+                type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `reporte_ruta_${dayjs().format('YYYY-MM-DD_HH-mm')}.xlsx`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (err) {
+            console.error('[RouteReportPage] Error exportando Excel:', err);
+            throw err;
+        }
     }, [columns, devices, formatExportValue, positionAttributes]);
 
     const handleSubmit = useCatch(async ({ deviceIds, from, to, type }) => {
@@ -423,6 +447,27 @@ const RouteReportPage = () => {
                                     </Select>
                                 </FormControl>
                             </div>
+                            {Boolean(items.length) && (
+                                <div className={classes.filterItem} style={{ display: 'flex', alignItems: 'center' }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => exportItemsToExcel(items, keyframeMap)}
+                                        style={{
+                                            background: '#16a34a',
+                                            color: '#fff',
+                                            border: 'none',
+                                            padding: '10px 16px',
+                                            borderRadius: '6px',
+                                            fontSize: '13px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                            width: '100%',
+                                        }}
+                                    >
+                                        📥 Exportar Excel ({items.length})
+                                    </button>
+                                </div>
+                            )}
                         </ReportFilter>
                     </div>
                     <Table>
