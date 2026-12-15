@@ -1,4 +1,4 @@
-import React, { Fragment, useCallback, useState, useEffect } from 'react';
+import React, { Fragment, useCallback, useState, useEffect, useRef } from 'react';
 import { useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
@@ -27,7 +27,7 @@ import TableShimmer from '../common/components/TableShimmer';
 import MapCamera from '../map/MapCamera';
 import MapGeofence from '../map/MapGeofence';
 import scheduleReport from './common/scheduleReport';
-import { identifyRouteKeyframes, resolveKeyframeAddresses } from './common/routeKeyframeUtil';
+import { haversineDistance, identifyRouteKeyframes, resolveKeyframeAddresses } from './common/routeKeyframeUtil';
 
 const RouteReportPage = () => {
     const navigate = useNavigate();
@@ -45,6 +45,20 @@ const RouteReportPage = () => {
     const [selectedItem, setSelectedItem] = useState(null);
     const [keyframeMap, setKeyframeMap] = useState(new Map());
     const [streetMode, setStreetMode] = useState('city_2km');
+    const [resolvingAddresses, setResolvingAddresses] = useState(false);
+    const [exporting, setExporting] = useState(false);
+
+    const itemsRef = useRef([]);
+    const keyframeMapRef = useRef(new Map());
+    const resolvingPromiseRef = useRef(null);
+
+    useEffect(() => {
+        itemsRef.current = items;
+    }, [items]);
+
+    useEffect(() => {
+        keyframeMapRef.current = keyframeMap;
+    }, [keyframeMap]);
 
     const getKeyframeOptions = useCallback((mode) => {
         switch (mode) {
@@ -63,16 +77,46 @@ const RouteReportPage = () => {
     const applyKeyframes = useCallback((targetItems, mode) => {
         if (!targetItems || !targetItems.length) {
             setKeyframeMap(new Map());
+            keyframeMapRef.current = new Map();
+            resolvingPromiseRef.current = null;
+            setResolvingAddresses(false);
             return;
         }
         const { keyframes, keyframeMap: kfMap } = identifyRouteKeyframes(targetItems, getKeyframeOptions(mode));
         setKeyframeMap(kfMap);
+        keyframeMapRef.current = kfMap;
+
         const pendingKeyframes = keyframes.filter((kf) => !kf.position?.address);
-        resolveKeyframeAddresses(pendingKeyframes, (posId, resolvedAddr) => {
-            setItems((prevItems) =>
-                prevItems.map((it) => (it.id === posId ? { ...it, address: resolvedAddr } : it))
-            );
+        if (!pendingKeyframes.length) {
+            resolvingPromiseRef.current = null;
+            setResolvingAddresses(false);
+            return;
+        }
+
+        setResolvingAddresses(true);
+        const promise = resolveKeyframeAddresses(
+            pendingKeyframes,
+            (posId, resolvedAddr) => {
+                setItems((prevItems) => {
+                    const next = prevItems.map((it) => (it.id === posId ? { ...it, address: resolvedAddr } : it));
+                    itemsRef.current = next;
+                    return next;
+                });
+            },
+            (batchMap) => {
+                setItems((prevItems) => {
+                    const next = prevItems.map((it) => (batchMap.has(it.id) ? { ...it, address: batchMap.get(it.id) } : it));
+                    itemsRef.current = next;
+                    return next;
+                });
+            },
+        ).finally(() => {
+            if (resolvingPromiseRef.current === promise) {
+                resolvingPromiseRef.current = null;
+                setResolvingAddresses(false);
+            }
         });
+        resolvingPromiseRef.current = promise;
     }, [getKeyframeOptions]);
 
     // Modo de visualización: 'split' (dividido 50/50), 'map' (mapa completo 100%), 'table' (solo tabla)
@@ -132,14 +176,36 @@ const RouteReportPage = () => {
                 throw new Error('No hay registros de ruta para exportar.');
             }
             const activeCols = columns && columns.length ? columns : ['fixTime', 'latitude', 'longitude', 'speed', 'address'];
+            // Heredar dirección del punto anterior resuelto si está a <= 100 metros (misma cuadra / estacionado)
+            const lastResolvedByDevice = new Map();
             const data = rowsToExport.slice(0, 10000).map((item) => {
+                let effectiveAddress = item.address || getCachedAddress(item.latitude, item.longitude) || '';
+                if (effectiveAddress) {
+                    lastResolvedByDevice.set(item.deviceId, {
+                        address: effectiveAddress,
+                        lat: item.latitude,
+                        lon: item.longitude,
+                    });
+                } else {
+                    const prevResolved = lastResolvedByDevice.get(item.deviceId);
+                    if (
+                        prevResolved
+                        && item.latitude != null
+                        && item.longitude != null
+                        && haversineDistance(prevResolved.lat, prevResolved.lon, item.latitude, item.longitude) <= 100
+                    ) {
+                        effectiveAddress = prevResolved.address;
+                    }
+                }
+                const itemForExport = effectiveAddress ? { ...item, address: effectiveAddress } : item;
+
                 const row = {
                     Vehículo: devices[item.deviceId]?.name || item.deviceId,
                     Hito: kfMap.get(item.id)?.label || '',
                 };
                 activeCols.forEach((key) => {
                     const header = positionAttributes[key]?.name || key;
-                    let val = formatExportValue(item, key);
+                    let val = formatExportValue(itemForExport, key);
                     if (typeof val === 'string' && val.length > 32000) {
                         val = `${val.slice(0, 32000)}...`;
                     }
@@ -168,12 +234,25 @@ const RouteReportPage = () => {
         }
     }, [columns, devices, formatExportValue, positionAttributes]);
 
+    const handleExportCurrent = useCallback(async () => {
+        if (exporting) return;
+        setExporting(true);
+        try {
+            if (resolvingPromiseRef.current) {
+                await resolvingPromiseRef.current;
+            }
+            exportItemsToExcel(itemsRef.current, keyframeMapRef.current);
+        } finally {
+            setExporting(false);
+        }
+    }, [exporting, exportItemsToExcel]);
+
     const handleSubmit = useCatch(async ({ deviceIds, from, to, type }) => {
         const query = new URLSearchParams({ from, to });
         deviceIds.forEach((deviceId) => query.append('deviceId', deviceId));
         if (type === 'export') {
-            if (items.length > 0) {
-                exportItemsToExcel(items, keyframeMap);
+            if (itemsRef.current.length > 0) {
+                await handleExportCurrent();
                 return;
             }
             setLoading(true);
@@ -184,10 +263,7 @@ const RouteReportPage = () => {
                 if (!response.ok) throw Error(await response.text());
                 const rawItems = await response.json();
                 const { keyframes, keyframeMap: kfMap } = identifyRouteKeyframes(rawItems, getKeyframeOptions(streetMode));
-                const resolvedMap = new Map();
-                await resolveKeyframeAddresses(keyframes, (posId, resolvedAddr) => {
-                    resolvedMap.set(posId, resolvedAddr);
-                });
+                const resolvedMap = await resolveKeyframeAddresses(keyframes);
                 const enriched = rawItems.map((it) => (resolvedMap.has(it.id) ? { ...it, address: resolvedMap.get(it.id) } : it));
                 exportItemsToExcel(enriched, kfMap);
             } finally {
@@ -455,20 +531,25 @@ const RouteReportPage = () => {
                                 <div className={classes.filterItem} style={{ display: 'flex', alignItems: 'center' }}>
                                     <button
                                         type="button"
-                                        onClick={() => exportItemsToExcel(items, keyframeMap)}
+                                        disabled={exporting}
+                                        onClick={handleExportCurrent}
                                         style={{
-                                            background: '#16a34a',
+                                            background: exporting ? '#0284c7' : (resolvingAddresses ? '#d97706' : '#16a34a'),
                                             color: '#fff',
                                             border: 'none',
                                             padding: '10px 16px',
                                             borderRadius: '6px',
                                             fontSize: '13px',
                                             fontWeight: 700,
-                                            cursor: 'pointer',
+                                            cursor: exporting ? 'wait' : 'pointer',
                                             width: '100%',
                                         }}
                                     >
-                                        📥 Exportar Excel ({items.length})
+                                        {exporting
+                                            ? '⏳ Preparando Excel (calles)...'
+                                            : (resolvingAddresses
+                                                ? `⏳ Resolviendo calles... (Exportar ${items.length})`
+                                                : `📥 Exportar Excel (${items.length})`)}
                                     </button>
                                 </div>
                             )}

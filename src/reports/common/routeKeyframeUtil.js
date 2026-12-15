@@ -180,15 +180,68 @@ export const identifyRouteKeyframes = (positions = [], options = {}) => {
 };
 
 /**
- * Resolver direcciones de hitos en segundo plano usando lotes controlados
- * y evitando saturar el servidor Nominatim
+ * Resolver direcciones de hitos usando el endpoint en lote (/modulo/geocoding/batch)
+ * para obtener todas las calles en ~1-2 segundos, con fallback automático a /api/server/geocode.
+ * Devuelve un Map(positionId -> address).
  */
-export const resolveKeyframeAddresses = async (keyframes = [], onAddressResolved) => {
-  if (!keyframes || !keyframes.length) return;
+export const resolveKeyframeAddresses = async (keyframes = [], onAddressResolved, onBatchResolved) => {
+  const resolvedMap = new Map();
+  if (!keyframes || !keyframes.length) return resolvedMap;
 
+  const validKeyframes = keyframes.filter((kf) => kf && kf.position && kf.position.latitude != null && kf.position.longitude != null);
+  if (!validKeyframes.length) return resolvedMap;
+
+  // 1. Intento rápido por lotes (1 petición por cada 100 puntos)
+  let batchWorked = true;
+  const chunkSize = 100;
+  for (let i = 0; i < validKeyframes.length; i += chunkSize) {
+    const chunk = validKeyframes.slice(i, i + chunkSize);
+    try {
+      const res = await fetch('/modulo/geocoding/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          points: chunk.map((kf) => ({
+            id: kf.id,
+            lat: kf.position.latitude,
+            lon: kf.position.longitude,
+          })),
+        }),
+      });
+      if (!res.ok) {
+        batchWorked = false;
+        break;
+      }
+      const payload = await res.json();
+      const results = payload?.results || {};
+      const chunkMap = new Map();
+      Object.entries(results).forEach(([idStr, addr]) => {
+        if (addr && typeof addr === 'string') {
+          const numId = Number(idStr);
+          const finalId = Number.isNaN(numId) ? idStr : numId;
+          resolvedMap.set(finalId, addr);
+          chunkMap.set(finalId, addr);
+        }
+      });
+      if (onBatchResolved && chunkMap.size > 0) {
+        onBatchResolved(chunkMap);
+      } else if (onAddressResolved && chunkMap.size > 0) {
+        chunkMap.forEach((addr, posId) => onAddressResolved(posId, addr));
+      }
+    } catch {
+      batchWorked = false;
+      break;
+    }
+  }
+
+  if (batchWorked) {
+    return resolvedMap;
+  }
+
+  // 2. Fallback individual contra /api/server/geocode si el conector aún no tiene /batch
   const cache = new Map();
-  const queue = [...keyframes];
-  const maxConcurrency = 3;
+  const queue = validKeyframes.filter((kf) => !resolvedMap.has(kf.id));
+  const maxConcurrency = 4;
 
   const worker = async () => {
     while (queue.length > 0) {
@@ -197,11 +250,10 @@ export const resolveKeyframeAddresses = async (keyframes = [], onAddressResolved
 
       const lat = kf.position.latitude;
       const lon = kf.position.longitude;
-      if (lat == null || lon == null) continue;
-
       const cacheKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
       if (cache.has(cacheKey)) {
         const cachedAddr = cache.get(cacheKey);
+        resolvedMap.set(kf.id, cachedAddr);
         if (onAddressResolved) onAddressResolved(kf.id, cachedAddr, kf);
         continue;
       }
@@ -213,6 +265,7 @@ export const resolveKeyframeAddresses = async (keyframes = [], onAddressResolved
           if (text && text.trim().length > 0 && !text.toLowerCase().includes('error')) {
             const cleanAddr = text.trim();
             cache.set(cacheKey, cleanAddr);
+            resolvedMap.set(kf.id, cleanAddr);
             if (onAddressResolved) onAddressResolved(kf.id, cleanAddr, kf);
           }
         }
@@ -222,7 +275,8 @@ export const resolveKeyframeAddresses = async (keyframes = [], onAddressResolved
     }
   };
 
-  const pool = Array.from({ length: maxConcurrency }, () => worker());
+  const pool = Array.from({ length: Math.min(maxConcurrency, queue.length) }, () => worker());
   await Promise.all(pool);
+  return resolvedMap;
 };
 
