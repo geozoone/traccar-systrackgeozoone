@@ -4,6 +4,13 @@ import { Link } from '@mui/material';
 import { useTranslation } from './LocalizationProvider';
 import { useCatch } from '../../reactHelper';
 
+const resolvedAddressCache = new Map();
+
+export const getCachedAddress = (latitude, longitude) => {
+  if (latitude == null || longitude == null) return null;
+  return resolvedAddressCache.get(`${Number(latitude).toFixed(5)},${Number(longitude).toFixed(5)}`) || null;
+};
+
 const AddressValue = ({ latitude, longitude, originalAddress }) => {
   const t = useTranslation();
 
@@ -12,14 +19,18 @@ const AddressValue = ({ latitude, longitude, originalAddress }) => {
   const [address, setAddress] = useState();
 
   useEffect(() => {
-    setAddress(originalAddress);
+    setAddress(originalAddress || getCachedAddress(latitude, longitude));
   }, [latitude, longitude, originalAddress]);
 
   const showAddress = useCatch(async () => {
     const query = new URLSearchParams({ latitude, longitude });
     const response = await fetch(`/api/server/geocode?${query.toString()}`);
     if (response.ok) {
-      setAddress(await response.text());
+      const text = await response.text();
+      if (text && latitude != null && longitude != null) {
+        resolvedAddressCache.set(`${Number(latitude).toFixed(5)},${Number(longitude).toFixed(5)}`, text);
+      }
+      setAddress(text);
     } else {
       throw Error(await response.text());
     }

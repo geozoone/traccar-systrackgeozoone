@@ -14,6 +14,7 @@ import { useTranslation } from '../common/components/LocalizationProvider';
 import PageLayout from '../common/components/PageLayout';
 import ReportsMenu from './components/ReportsMenu';
 import PositionValue from '../common/components/PositionValue';
+import { getCachedAddress } from '../common/components/AddressValue';
 import ColumnSelect from './components/ColumnSelect';
 import usePositionAttributes from '../common/attributes/usePositionAttributes';
 import { useCatch } from '../reactHelper';
@@ -94,7 +95,10 @@ const RouteReportPage = () => {
     }, [items, setSelectedItem]);
 
     const formatExportValue = useCallback((item, key) => {
-        const raw = item.hasOwnProperty(key) ? item[key] : item.attributes?.[key];
+        let raw = item.hasOwnProperty(key) ? item[key] : item.attributes?.[key];
+        if ((raw === null || raw === undefined || raw === '') && key === 'address') {
+            raw = getCachedAddress(item.latitude, item.longitude);
+        }
         if (raw === null || raw === undefined) {
             if (key === 'address' && item.latitude != null && item.longitude != null) {
                 return `${Number(item.latitude).toFixed(6)}, ${Number(item.longitude).toFixed(6)}`;
